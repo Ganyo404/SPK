@@ -1058,7 +1058,7 @@ export function ExaminationFormPage() {
                     <div>
                       <span className="text-xs font-bold text-slate-900 block">Masih Mendapatkan ASI</span>
                       <span className="text-[11px] text-slate-500">
-                        {childAgeMonths <= 8 ? 'Target makan: min. 2x sehari' : 'Target makan: min. 3x sehari'}
+                        {childAgeMonths <= 8 ? 'Target makan: 2–5x sehari (maks. 5x)' : 'Target makan: 3–6x sehari (maks. 6x)'}
                       </span>
                     </div>
                   </label>
@@ -1081,7 +1081,7 @@ export function ExaminationFormPage() {
                     <div>
                       <span className="text-xs font-bold text-slate-900 block">Tidak Mendapatkan ASI</span>
                       <span className="text-[11px] text-slate-500">
-                        Target: total min. 4x sehari & min. 1x makanan padat/lunak
+                        Target: 4–7x total/hari & min. 1x makanan padat/lunak
                       </span>
                     </div>
                   </label>
@@ -1160,15 +1160,17 @@ export function ExaminationFormPage() {
                     </span>
                     <span className="text-[11px] text-slate-500">
                       {values.breastfeeding === 'masih_asi'
-                        ? `Balita menyusu usia ${childAgeMonths} bulan: minimal ${childAgeMonths <= 8 ? '2' : '3'} kali sehari`
-                        : 'Balita non-ASI: minimal 4 kali total kesempatan makan (min. 1x makanan padat/lunak)'}
+                        ? `Balita menyusu usia ${childAgeMonths} bulan: ideal ${childAgeMonths <= 8 ? '2–5' : '3–6'} kali/hari (> ${childAgeMonths <= 8 ? '5' : '6'}x berisiko overfeeding/obesitas)`
+                        : 'Balita non-ASI: ideal 4–7 kali total/hari (min. 1x makanan padat/lunak; > 7x berisiko overfeeding/obesitas)'}
                     </span>
                   </div>
                   <span
                     className={`text-xs font-bold px-2.5 py-1 rounded-lg border self-start sm:self-auto ${
                       liveMMF?.score === 1
                         ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                        : 'bg-amber-50 text-amber-800 border-amber-200'
+                        : liveMMF?.isExcessive
+                          ? 'bg-rose-50 text-rose-800 border-rose-200'
+                          : 'bg-amber-50 text-amber-800 border-amber-200'
                     }`}
                   >
                     MMF = {liveMMF?.score ?? 0} ({liveMMF?.status || 'Tidak memenuhi'})
@@ -1190,7 +1192,11 @@ export function ExaminationFormPage() {
                         value={values.solidFrequency}
                         onChange={(e) => handleInputChange('solidFrequency', e.target.value)}
                         placeholder="Contoh: 3"
-                        className="w-full p-2.5 pr-12 rounded-xl border border-slate-300 bg-white text-sm font-bold text-slate-900 focus:border-teal-600 outline-hidden"
+                        className={`w-full p-2.5 pr-12 rounded-xl border bg-white text-sm font-bold text-slate-900 outline-hidden ${
+                          liveMMF?.isExcessive
+                            ? 'border-rose-400 focus:border-rose-600'
+                            : 'border-slate-300 focus:border-teal-600'
+                        }`}
                       />
                       <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-400">kali</span>
                     </div>
@@ -1211,13 +1217,26 @@ export function ExaminationFormPage() {
                           value={values.milkFrequency}
                           onChange={(e) => handleInputChange('milkFrequency', e.target.value)}
                           placeholder="Contoh: 2"
-                          className="w-full p-2.5 pr-12 rounded-xl border border-slate-300 bg-white text-sm font-bold text-slate-900 focus:border-teal-600 outline-hidden"
+                          className={`w-full p-2.5 pr-12 rounded-xl border bg-white text-sm font-bold text-slate-900 outline-hidden ${
+                            liveMMF?.isExcessive
+                              ? 'border-rose-400 focus:border-rose-600'
+                              : 'border-slate-300 focus:border-teal-600'
+                          }`}
                         />
                         <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-400">kali</span>
                       </div>
                     </div>
                   )}
                 </div>
+
+                {liveMMF?.isExcessive && (
+                  <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 text-rose-600 flex-shrink-0 mt-0.5" />
+                    <span>
+                      <strong>Peringatan Overfeeding:</strong> {liveMMF.label}. Frekuensi makan yang terlalu tinggi dapat meningkatkan risiko kelebihan berat badan/obesitas pada balita sehingga skor MMF ditetapkan <strong>0</strong>.
+                    </span>
+                  </div>
+                )}
               </div>
 
               {/* D. Komposit K5 Summary Banner */}
@@ -1297,7 +1316,7 @@ export function ExaminationFormPage() {
               <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 text-amber-600 flex-shrink-0" />
                 <span>
-                  Perhatian: Terdapat skor &le; 2 pada indikator fisik atau asupan belum terpenuhi, disarankan evaluasi berkala oleh tenaga kesehatan.
+                  Perhatian: Terdapat skor &le; 2 pada indikator fisik, asupan belum terpenuhi, atau frekuensi makan berlebih (risiko overfeeding), disarankan evaluasi berkala oleh tenaga kesehatan.
                 </span>
               </div>
             )}

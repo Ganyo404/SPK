@@ -639,67 +639,99 @@ export function calculateMDD(foodGroups) {
 }
 
 /**
- * Menghitung indikator Minimum Meal Frequency (MMF) sesuai pedoman WHO/UNICEF
+ * Menghitung indikator Minimum Meal Frequency (MMF) sesuai pedoman WHO/UNICEF & Kemenkes RI (Buku KIA)
+ * Dilengkapi batas atas wajar untuk mencegah risiko overfeeding / obesitas:
  * A. Balita yang masih mendapatkan ASI:
- *    - 6–8 bulan: Minimal 2 kali sehari
- *    - 9–23 bulan: Minimal 3 kali sehari
+ *    - 6–8 bulan: Rentang ideal 2–5 kali/hari (2–3x makan utama + 1–2x selingan); > 5 = Berlebih (MMF = 0)
+ *    - 9–23 bulan: Rentang ideal 3–6 kali/hari (3–4x makan utama + 1–2x selingan); > 6 = Berlebih (MMF = 0)
  *    (ASI tidak dihitung sebagai frekuensi makan dalam ketentuan MMF anak menyusu)
  * B. Balita yang tidak mendapatkan ASI (6–23 bulan):
- *    - Minimal 4 kali total kesempatan pemberian makan dalam sehari
+ *    - Rentang ideal 4–7 kali total kesempatan pemberian makan/susu dalam sehari
  *    - HARUS terdapat minimal 1 kali pemberian makanan padat, semi-padat, atau lunak
+ *    - Total > 7 kali/hari = Berlebih / Risiko Overfeeding (MMF = 0)
  * 
  * @param {object} params
  * @param {number} params.ageInMonths - Umur balita dalam bulan (6 - 23)
- * @param {boolean|string} params.isBreastfeeding - Status menyusui ('masih_asi' / true / false)
+ * @param {boolean|string} params.isBreastfeeding - Status menyusui ('masih_asi' / 'still_breastfed' / true / false)
  * @param {number} params.solidFrequency - Kesempatan pemberian makanan padat/semi-padat/lunak
  * @param {number} [params.milkFrequency=0] - Kesempatan pemberian susu (untuk balita tidak ASI)
- * @returns {{ score: number, status: string, label: string, solidFreq: number, milkFreq: number, totalFreq: number, stillBreastfeeding: boolean }}
+ * @returns {{ score: number, status: string, label: string, solidFreq: number, milkFreq: number, totalFreq: number, stillBreastfeeding: boolean, isExcessive: boolean, minRequired: number, maxRecommended: number }}
  */
 export function calculateMMF({ ageInMonths, isBreastfeeding, solidFrequency = 0, milkFrequency = 0 }) {
   const age = Number(ageInMonths) || 0;
   const solid = Math.max(0, Number(solidFrequency) || 0);
   const milk = Math.max(0, Number(milkFrequency) || 0);
-  const stillBreastfeeding = isBreastfeeding === true || isBreastfeeding === 'masih_asi' || isBreastfeeding === 'yes';
+  const stillBreastfeeding =
+    isBreastfeeding === true ||
+    isBreastfeeding === 'masih_asi' ||
+    isBreastfeeding === 'still_breastfed' ||
+    isBreastfeeding === 'yes';
 
   let score = 0;
+  let status = 'Tidak memenuhi';
   let label = '';
+  let isExcessive = false;
+  let minRequired = 3;
+  let maxRecommended = 6;
 
   if (stillBreastfeeding) {
-    // Usia 6–8 bulan: Minimal 2 kali sehari
-    // Usia 9–23 bulan: Minimal 3 kali sehari
-    const minRequired = (age >= 6 && age <= 8) ? 2 : 3;
-    if (solid >= minRequired) {
+    // Usia 6–8 bulan: ideal 2–5 kali/hari (2–3x makan utama + 1–2x selingan)
+    // Usia 9–23 bulan: ideal 3–6 kali/hari (3–4x makan utama + 1–2x selingan)
+    minRequired = (age >= 6 && age <= 8) ? 2 : 3;
+    maxRecommended = (age >= 6 && age <= 8) ? 5 : 6;
+
+    if (solid > maxRecommended) {
+      score = 0;
+      isExcessive = true;
+      status = 'Berlebih (Risiko Overfeeding)';
+      label = `Berlebih (${solid}x/hari; ideal ${minRequired}–${maxRecommended}x/hari, risiko overfeeding/obesitas)`;
+    } else if (solid >= minRequired) {
       score = 1;
-      label = `Memenuhi (${solid} kali pemberian makanan)`;
+      status = 'Memenuhi';
+      label = `Memenuhi (${solid}x/hari; rentang ideal ${minRequired}–${maxRecommended}x/hari)`;
     } else {
       score = 0;
-      label = `Tidak memenuhi (${solid} dari minimal ${minRequired} kali)`;
+      status = 'Tidak memenuhi';
+      label = `Kurang (${solid} dari minimal ${minRequired} kali/hari)`;
     }
   } else {
     // Usia 6–23 bulan yang tidak mendapatkan ASI:
-    // Total kesempatan makan >= 4 DAN minimal 1 kali makanan padat/semi-padat/lunak
+    // Total kesempatan makan 4–7 kali/hari DAN minimal 1 kali makanan padat/semi-padat/lunak
+    minRequired = 4;
+    maxRecommended = 7;
     const totalFreq = solid + milk;
-    if (totalFreq >= 4 && solid >= 1) {
+
+    if (totalFreq > maxRecommended) {
+      score = 0;
+      isExcessive = true;
+      status = 'Berlebih (Risiko Overfeeding)';
+      label = `Berlebih (${totalFreq}x total/hari; ideal ${minRequired}–${maxRecommended}x/hari, risiko overfeeding/obesitas)`;
+    } else if (totalFreq >= minRequired && solid >= 1) {
       score = 1;
-      label = `Memenuhi (${totalFreq} kali total: ${solid}x makanan, ${milk}x susu)`;
+      status = 'Memenuhi';
+      label = `Memenuhi (${totalFreq}x total: ${solid}x makanan, ${milk}x susu; ideal ${minRequired}–${maxRecommended}x)`;
     } else {
       score = 0;
+      status = 'Tidak memenuhi';
       if (solid < 1) {
-        label = `Tidak memenuhi (${totalFreq} kali total, tanpa makanan padat/lunak)`;
+        label = `Tidak memenuhi (${totalFreq}x total, tanpa makanan padat/lunak)`;
       } else {
-        label = `Tidak memenuhi (${totalFreq} dari minimal 4 kali)`;
+        label = `Kurang (${totalFreq} dari minimal ${minRequired} kali total/hari)`;
       }
     }
   }
 
   return {
     score, // 0 atau 1
-    status: score === 1 ? 'Memenuhi' : 'Tidak memenuhi',
+    status,
     label,
     solidFreq: solid,
     milkFreq: milk,
     totalFreq: stillBreastfeeding ? solid : (solid + milk),
-    stillBreastfeeding
+    stillBreastfeeding,
+    isExcessive,
+    minRequired,
+    maxRecommended
   };
 }
 
@@ -715,9 +747,16 @@ export function calculateK5Score(params = {}) {
     ? { count: params.mddCount ?? (params.mddScore === 1 ? 5 : 0), score: params.mddScore === 1 ? 1 : 0, status: params.mddScore === 1 ? 'Memenuhi' : 'Tidak memenuhi' }
     : calculateMDD(params.mddFoodGroups ?? params.mddInput);
 
-  const mmf = params.mmfScore !== undefined
-    ? { score: params.mmfScore === 1 ? 1 : 0, status: params.mmfScore === 1 ? 'Memenuhi' : 'Tidak memenuhi', label: '' }
-    : calculateMMF(params.mmfInput || params);
+  const hasMmfRawInput =
+    params.mmfInput &&
+    params.mmfInput.solidFrequency !== undefined &&
+    params.mmfInput.solidFrequency !== '';
+
+  const mmf = hasMmfRawInput
+    ? calculateMMF(params.mmfInput)
+    : params.mmfScore !== undefined
+      ? { score: params.mmfScore === 1 ? 1 : 0, status: params.mmfScore === 1 ? 'Memenuhi' : 'Tidak memenuhi', label: '', isExcessive: false }
+      : calculateMMF(params.mmfInput || params);
 
   const value = Number(((mdd.score + mmf.score) / 2).toFixed(1)); // 0, 0.5, atau 1
 
@@ -725,13 +764,19 @@ export function calculateK5Score(params = {}) {
   if (value === 1) {
     label = 'Kedua indikator terpenuhi';
   } else if (value === 0.5) {
-    if (mdd.score === 1 && mmf.score === 0) {
+    if (mdd.score === 1 && mmf.isExcessive) {
+      label = 'MDD terpenuhi, frekuensi makan berlebih (risiko overfeeding)';
+    } else if (mdd.score === 1 && mmf.score === 0) {
       label = 'Hanya MDD yang terpenuhi';
     } else {
       label = 'Hanya MMF yang terpenuhi';
     }
   } else {
-    label = 'Kedua indikator belum terpenuhi';
+    if (mmf.isExcessive) {
+      label = 'MDD belum terpenuhi & frekuensi makan berlebih (risiko overfeeding)';
+    } else {
+      label = 'Kedua indikator belum terpenuhi';
+    }
   }
 
   return {
@@ -907,7 +952,7 @@ export function convertRawToStandardScores(rawValues = {}, ageGroupId = 4, sex =
   // Balita yang K1 (BB) atau K2 (TB) bernilai <= 2 atau memiliki skor 1 di kriteria fisik
   // dikategorikan sebagai 'Perlu Tinjau'. Jika K5 aktif dan nilainya 0 (kedua indikator tidak terpenuhi), juga dievaluasi.
   const isReviewNeeded = isK5Active
-    ? (scores.K1 <= 2 || scores.K2 <= 2 || scores.K3 === 1 || scores.K4 === 1 || scores.K5 === 0)
+    ? (scores.K1 <= 2 || scores.K2 <= 2 || scores.K3 === 1 || scores.K4 === 1 || scores.K5 === 0 || Boolean(k5Details?.mmf?.isExcessive))
     : (scores.K1 <= 2 || scores.K2 <= 2 || scores.K3 === 1 || scores.K4 === 1);
   const statusFlag = isReviewNeeded ? 'Perlu Tinjau' : 'Normal';
 
