@@ -1,10 +1,14 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Modal } from '../../components/ui/Modal';
+import { useAuth } from '../../context/AuthContext';
 import { childService } from '../../services/childService';
+import { adminService } from '../../services/adminService';
 import { MOCK_POSYANDU } from '../../lib/mockData';
 import { Baby, Calendar, Scale, Ruler, Building2, AlertCircle, Info } from 'lucide-react';
 
 export function AddChildModal({ isOpen, onClose, parentId, parentName, onChildAdded }) {
+  const { user, profile } = useAuth();
+  const [posyanduList, setPosyanduList] = useState(MOCK_POSYANDU);
   const [formData, setFormData] = useState({
     name: '',
     dateOfBirth: '',
@@ -16,6 +20,21 @@ export function AddChildModal({ isOpen, onClose, parentId, parentName, onChildAd
 
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let mounted = true;
+    adminService.getPosyandus().then(({ data }) => {
+      if (mounted && Array.isArray(data) && data.length > 0) {
+        setPosyanduList(data);
+        setFormData((prev) => ({
+          ...prev,
+          posyanduId: data.some(p => p.id === prev.posyanduId) ? prev.posyanduId : data[0].id
+        }));
+      }
+    });
+    return () => { mounted = false; };
+  }, [isOpen]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -33,8 +52,9 @@ export function AddChildModal({ isOpen, onClose, parentId, parentName, onChildAd
 
     try {
       const res = await childService.registerChild({
-        parentId,
-        parentName,
+        parentId: parentId || user?.id,
+        parentName: parentName || profile?.full_name || user?.full_name,
+        parentEmail: profile?.email || user?.email,
         posyanduId: formData.posyanduId,
         name: formData.name,
         dateOfBirth: formData.dateOfBirth,
@@ -55,7 +75,7 @@ export function AddChildModal({ isOpen, onClose, parentId, parentName, onChildAd
           sex: 'L',
           birthWeight: '',
           birthHeight: '',
-          posyanduId: MOCK_POSYANDU[0]?.id || '',
+          posyanduId: posyanduList[0]?.id || '',
         });
       }
     } catch (err) {
@@ -211,9 +231,9 @@ export function AddChildModal({ isOpen, onClose, parentId, parentName, onChildAd
               onChange={(e) => setFormData({ ...formData, posyanduId: e.target.value })}
               className="block w-full pl-9 pr-3 py-2 text-sm rounded-xl border border-slate-300 focus:border-teal-600 focus:ring-2 focus:ring-teal-600/20 outline-hidden bg-white"
             >
-              {MOCK_POSYANDU.map((pos) => (
+              {posyanduList.map((pos) => (
                 <option key={pos.id} value={pos.id}>
-                  {pos.name} ({pos.village})
+                  {pos.name} {pos.village ? `(${pos.village})` : ''}
                 </option>
               ))}
             </select>

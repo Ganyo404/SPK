@@ -27,12 +27,15 @@ export function AuthProvider({ children }) {
     if (isSupabaseConfigured() && supabase) {
       const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
         if (session?.user) {
-          const { profile: p } = await authService.getCurrentUser();
-          setUser(session.user);
-          setProfile(p);
-        } else {
-          setUser(null);
-          setProfile(null);
+          const { user: u, profile: p } = await authService.getCurrentUser();
+          setUser(u || session.user);
+          setProfile(p || u);
+        } else if (event === 'SIGNED_OUT') {
+          const saved = localStorage.getItem('spk_active_user');
+          if (!saved) {
+            setUser(null);
+            setProfile(null);
+          }
         }
       });
 

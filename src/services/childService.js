@@ -42,13 +42,41 @@ export const childService = {
   async getChildrenByParent(parentId) {
     if (isSupabaseConfigured()) {
       try {
+        let resolvedParentId = parentId;
+
+        // Jika parentId lokal belum cocok dengan profil Supabase, cocokkan via email sesi aktif
+        try {
+          const { data: existingProfile } = await supabase
+            .from('profiles')
+            .select('id')
+            .eq('id', resolvedParentId)
+            .maybeSingle();
+
+          if (!existingProfile) {
+            const rawUser = localStorage.getItem('spk_active_user');
+            const activeUser = rawUser ? JSON.parse(rawUser) : null;
+            if (activeUser?.email) {
+              const { data: byEmail } = await supabase
+                .from('profiles')
+                .select('id')
+                .ilike('email', activeUser.email.trim().toLowerCase())
+                .maybeSingle();
+              if (byEmail?.id) {
+                resolvedParentId = byEmail.id;
+              }
+            }
+          }
+        } catch (syncErr) {
+          console.warn('Sinkronisasi parentId di getChildrenByParent:', syncErr);
+        }
+
         const { data, error } = await supabase
           .from('children')
           .select('*, posyandu:posyandu_id(name)')
-          .eq('parent_id', parentId)
+          .eq('parent_id', resolvedParentId)
           .order('created_at', { ascending: false });
 
-        if (!error && data && data.length > 0) {
+        if (!error && Array.isArray(data)) {
           return {
             data: data.map(c => ({
               ...c,
@@ -121,7 +149,7 @@ export const childService = {
     return { data: found, error: null };
   },
 
-  async registerChild({ parentId, parentName, posyanduId, name, dateOfBirth, sex, birthWeight, birthHeight }) {
+  async registerChild({ parentId, parentName, parentEmail, posyanduId, name, dateOfBirth, sex, birthWeight, birthHeight }) {
     // 1. Validasi tanggal lahir tidak boleh di masa depan
     const dob = new Date(dateOfBirth);
     const today = new Date();
@@ -140,28 +168,101 @@ export const childService = {
 
     if (isSupabaseConfigured()) {
       try {
+        // Pastikan profil orang tua benar-benar ada di public.profiles agar FK children_parent_id_fkey selalu valid
+        let activeUser = null;
+        try {
+          const rawUser = localStorage.getItem('spk_active_user');
+          activeUser = rawUser ? JSON.parse(rawUser) : null;
+        } catch {
+          activeUser = null;
+        }
+
+        let resolvedParentId = parentId || activeUser?.id;
+        const resolvedEmail = (parentEmail || activeUser?.email || '').trim().toLowerCase();
+
+        const { data: existingById } = resolvedParentId
+          ? await supabase.from('profiles').select('id').eq('id', resolvedParentId).maybeSingle()
+          : { data: null };
+
+        if (!existingById) {
+          let matchedByEmail = null;
+          if (resolvedEmail) {
+            const { data: byEmail } = await supabase
+              .from('profiles')
+              .select('id')
+              .ilike('email', resolvedEmail)
+              .maybeSingle();
+            matchedByEmail = byEmail;
+          }
+
+          if (matchedByEmail?.id) {
+            resolvedParentId = matchedByEmail.id;
+            if (activeUser) {
+              localStorage.setItem('spk_active_user', JSON.stringify({ ...activeUser, id: resolvedParentId }));
+            }
+          } else {
+            // Buat profil di public.profiles jika akun orang tua sebelumnya hanya tersimpan lokal
+            resolvedParentId = resolvedParentId || `u-parent-${Date.now()}`;
+            const fallbackNik = activeUser?.nik || `99${String(Date.now()).slice(-14)}`;
+            const { error: upsertErr } = await supabase.from('profiles').upsert({
+              id: resolvedParentId,
+              email: resolvedEmail || null,
+              full_name: (parentName || activeUser?.full_name || 'Orang Tua').trim(),
+              nik: fallbackNik,
+              address: activeUser?.address || '-',
+              phone: activeUser?.phone || null,
+              role: activeUser?.role || 'parent',
+              updated_at: new Date().toISOString()
+            });
+            if (upsertErr) {
+              console.error('Gagal menyinkronkan profil orang tua ke Supabase:', upsertErr);
+              return {
+                data: null,
+                error: { message: `Gagal menyinkronkan profil orang tua ke database (${upsertErr.message}).` }
+              };
+            }
+          }
+        }
+
         const { data, error } = await supabase
           .from('children')
           .insert({
-            parent_id: parentId,
+            parent_id: resolvedParentId,
             posyandu_id: posyanduId || null,
-            name,
+            name: (name || '').trim(),
             date_of_birth: dateOfBirth,
             sex,
             birth_weight_kg: birthWeight ? Number(birthWeight) : null,
             birth_height_cm: birthHeight ? Number(birthHeight) : null,
             registration_status: 'pending_registration',
           })
-          .select()
+          .select('*, posyandu:posyandu_id(name), parent:parent_id(full_name, phone)')
           .single();
 
         if (!error && data) {
-          childrenStore.unshift(data);
+          const enriched = {
+            ...data,
+            posyandu_name: data.posyandu?.name || 'Belum Ditetapkan',
+            parent_name: data.parent?.full_name || parentName || 'Orang Tua'
+          };
+          childrenStore = [enriched, ...childrenStore.filter(c => c.id !== enriched.id)];
           saveStoredChildren(childrenStore);
-          return { data, error: null };
+          return { data: enriched, error: null };
+        }
+
+        if (error) {
+          console.error('Supabase registerChild error:', error);
+          return {
+            data: null,
+            error: { message: `Gagal menyimpan pendaftaran anak ke server: ${error.message}` }
+          };
         }
       } catch (err) {
-        console.warn('Supabase registerChild warning:', err);
+        console.error('Supabase registerChild exception:', err);
+        return {
+          data: null,
+          error: { message: 'Terjadi gangguan koneksi saat menyimpan pendaftaran anak ke server.' }
+        };
       }
     }
 
@@ -260,7 +361,12 @@ export const childService = {
           .single();
 
         if (!error && data) {
-          childrenStore.unshift(data);
+          const idx = childrenStore.findIndex(c => c.id === childId);
+          if (idx !== -1) {
+            childrenStore[idx] = { ...childrenStore[idx], ...data };
+          } else {
+            childrenStore.unshift(data);
+          }
           saveStoredChildren(childrenStore);
           return { data, error: null };
         }

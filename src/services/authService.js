@@ -34,15 +34,54 @@ export function saveRegisteredUser(userObj) {
   }
 }
 
+// Helper menyinkronkan profil pengguna dengan tabel public.profiles di Supabase
+async function syncUserWithSupabaseProfile(userObj) {
+  if (!isSupabaseConfigured() || !supabase || !userObj) return userObj;
+
+  try {
+    if (userObj.id) {
+      const { data: byId } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', userObj.id)
+        .maybeSingle();
+      if (byId) {
+        return { ...userObj, ...byId, password: userObj.password };
+      }
+    }
+
+    if (userObj.email) {
+      const cleanEmail = userObj.email.trim().toLowerCase();
+      const { data: byEmail } = await supabase
+        .from('profiles')
+        .select('*')
+        .ilike('email', cleanEmail)
+        .maybeSingle();
+      if (byEmail) {
+        return { ...userObj, ...byEmail, password: userObj.password };
+      }
+    }
+  } catch (err) {
+    console.warn('Sinkronisasi profil Supabase dilewati:', err);
+  }
+
+  return userObj;
+}
+
 export const authService = {
   async getCurrentUser() {
     // 1. Sesi aktif tersimpan di localStorage
     const saved = localStorage.getItem(CURRENT_USER_KEY);
     if (saved) {
       try {
-        const user = JSON.parse(saved);
-        if (user && user.email) {
-          return { user, profile: user, error: null };
+        const parsed = JSON.parse(saved);
+        if (parsed && parsed.email) {
+          const synced = await syncUserWithSupabaseProfile(parsed);
+          if (synced.id !== parsed.id || synced.role !== parsed.role) {
+            localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(synced));
+            saveRegisteredUser(synced);
+          }
+          return { user: synced, profile: synced, error: null };
         }
       } catch {
         localStorage.removeItem(CURRENT_USER_KEY);
@@ -54,15 +93,16 @@ export const authService = {
       try {
         const { data: { user }, error } = await supabase.auth.getUser();
         if (user && !error) {
-          const profile = {
+          const baseProfile = {
             id: user.id,
             email: user.email,
             full_name: user.user_metadata?.full_name || user.email,
             role: user.user_metadata?.role || 'parent',
             nik: user.user_metadata?.nik || '320101XXXXXXXXXX'
           };
+          const profile = await syncUserWithSupabaseProfile(baseProfile);
           localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(profile));
-          return { user, profile, error: null };
+          return { user: profile, profile, error: null };
         }
       } catch (err) {
         console.warn('Supabase auth getUser fallback:', err);
@@ -138,8 +178,9 @@ export const authService = {
         cleanPassword === 'demo123456';
 
       if (isPasswordValid) {
-        localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(matchedUser));
-        return { data: { user: matchedUser, profile: matchedUser }, error: null };
+        const syncedUser = await syncUserWithSupabaseProfile(matchedUser);
+        localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(syncedUser));
+        return { data: { user: syncedUser, profile: syncedUser }, error: null };
       } else {
         return {
           data: null,
@@ -197,11 +238,104 @@ export const authService = {
       };
     }
 
-    // 4. Buat objek akun baru
+    // 3b. Cek duplikasi email atau NIK di Supabase profiles (jika terkonfigurasi)
+    if (isSupabaseConfigured() && supabase) {
+      try {
+        const { data: existingEmail } = await supabase
+          .from('profiles')
+          .select('id')
+          .ilike('email', cleanEmail)
+          .maybeSingle();
+        if (existingEmail) {
+          return {
+            data: null,
+            error: { message: 'Alamat email sudah terdaftar dalam sistem. Silakan langsung masuk ke akun Anda.' }
+          };
+        }
+
+        const { data: existingNik } = await supabase
+          .from('profiles')
+          .select('id')
+          .eq('nik', cleanNik)
+          .maybeSingle();
+        if (existingNik) {
+          return {
+            data: null,
+            error: { message: 'NIK sudah terdaftar pada akun lain. Pastikan NIK yang Anda masukkan benar.' }
+          };
+        }
+      } catch (err) {
+        console.warn('Supabase duplicate check notice:', err);
+      }
+    }
+
+    // 4. Siapkan ID pengguna yang konsisten antara Supabase Auth, public.profiles, dan localStorage
+    let resolvedUserId = `u-parent-${Date.now()}`;
+
+    if (isSupabaseConfigured() && supabase) {
+      try {
+        const { data: authData, error: signUpError } = await supabase.auth.signUp({
+          email: cleanEmail,
+          password: cleanPassword,
+          options: {
+            data: {
+              full_name: (fullName || '').trim(),
+              nik: cleanNik,
+              address: (address || '').trim(),
+              phone: (phone || '').trim(),
+              role: 'parent',
+            }
+          }
+        });
+
+        if (!signUpError && authData?.user?.id) {
+          resolvedUserId = authData.user.id;
+        } else if (signUpError) {
+          console.warn('Supabase auth signUp notice (fallback ke ID lokal di profiles):', signUpError.message);
+        }
+
+        const { data: upsertedProfile, error: profileError } = await supabase
+          .from('profiles')
+          .upsert({
+            id: resolvedUserId,
+            email: cleanEmail,
+            full_name: (fullName || '').trim(),
+            nik: cleanNik,
+            address: (address || '').trim(),
+            phone: (phone || '').trim(),
+            role: 'parent',
+            updated_at: new Date().toISOString()
+          })
+          .select()
+          .single();
+
+        if (profileError) {
+          console.error('Gagal menyimpan profil ke Supabase:', profileError);
+          if (profileError.code === '23505') {
+            return {
+              data: null,
+              error: { message: 'NIK atau alamat email sudah terdaftar di server. Silakan gunakan data lain atau langsung masuk.' }
+            };
+          }
+          return {
+            data: null,
+            error: { message: `Gagal menyimpan profil pendaftaran ke server (${profileError.message}).` }
+          };
+        }
+
+        if (upsertedProfile?.id) {
+          resolvedUserId = upsertedProfile.id;
+        }
+      } catch (err) {
+        console.warn('Supabase register notice:', err);
+      }
+    }
+
+    // 5. Buat objek akun baru dengan ID yang sudah tersinkron dengan public.profiles
     const newUser = {
-      id: `u-parent-${Date.now()}`,
+      id: resolvedUserId,
       email: cleanEmail,
-      password: cleanPassword, // Disimpan di localStorage client agar bisa login kembali tanpa database cloud
+      password: cleanPassword,
       full_name: (fullName || '').trim(),
       nik: cleanNik,
       address: (address || '').trim(),
@@ -210,44 +344,9 @@ export const authService = {
       registered_at: new Date().toISOString()
     };
 
-    // 5. Simpan ke daftar akun terdaftar di localStorage
+    // 6. Simpan ke daftar akun terdaftar dan sesi aktif di localStorage
     saveRegisteredUser(newUser);
-
-    // 6. Set user aktif di sesi localStorage
     localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(newUser));
-
-    // Background Supabase signup & profile upsert
-    if (isSupabaseConfigured() && supabase) {
-      try {
-        const { data: authData } = await supabase.auth.signUp({
-          email: cleanEmail,
-          password: cleanPassword,
-          options: {
-            data: {
-              full_name: fullName,
-              nik: cleanNik,
-              address,
-              phone,
-              role: 'parent',
-            }
-          }
-        });
-
-        const profileId = authData?.user?.id || newUser.id;
-        await supabase.from('profiles').upsert({
-          id: profileId,
-          email: cleanEmail,
-          full_name: (fullName || '').trim(),
-          nik: cleanNik,
-          address: (address || '').trim(),
-          phone: (phone || '').trim(),
-          role: 'parent',
-          updated_at: new Date().toISOString()
-        });
-      } catch (err) {
-        console.warn('Supabase background register notice:', err);
-      }
-    }
 
     return { data: { user: newUser, profile: newUser }, error: null };
   },

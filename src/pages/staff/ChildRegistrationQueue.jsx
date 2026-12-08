@@ -11,6 +11,7 @@ export function ChildRegistrationQueue() {
   const [children, setChildren] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'pending' | 'active'
   const [processingId, setProcessingId] = useState(null);
 
   const fetchChildren = async () => {
@@ -33,10 +34,25 @@ export function ChildRegistrationQueue() {
     setProcessingId(null);
   };
 
-  const filtered = children.filter(c =>
-    c.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    c.parent_name?.toLowerCase().includes(searchTerm.toLowerCase())
-  );
+  const pendingCount = children.filter(c => c.registration_status === 'pending_registration').length;
+  const activeCount = children.filter(c => c.registration_status !== 'pending_registration').length;
+
+  const filtered = children
+    .filter(c => {
+      if (statusFilter === 'pending') return c.registration_status === 'pending_registration';
+      if (statusFilter === 'active') return c.registration_status !== 'pending_registration';
+      return true;
+    })
+    .filter(c =>
+      c.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      c.parent_name?.toLowerCase().includes(searchTerm.toLowerCase())
+    )
+    .sort((a, b) => {
+      const aPending = a.registration_status === 'pending_registration' ? 0 : 1;
+      const bPending = b.registration_status === 'pending_registration' ? 0 : 1;
+      if (aPending !== bPending) return aPending - bPending;
+      return new Date(b.created_at || 0) - new Date(a.created_at || 0);
+    });
 
   return (
     <div className="space-y-6">
@@ -48,15 +64,53 @@ export function ChildRegistrationQueue() {
       </div>
 
       {/* Filter Bar */}
-      <div className="relative max-w-md">
-        <Search className="w-5 h-5 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-        <input
-          type="text"
-          value={searchTerm}
-          onChange={(e) => setSearchTerm(e.target.value)}
-          placeholder="Cari nama balita atau orang tua..."
-          className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 bg-white text-sm focus:border-teal-600 focus:ring-2 focus:ring-teal-600/20 outline-hidden"
-        />
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="relative flex-1 max-w-md">
+          <Search className="w-5 h-5 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+          <input
+            type="text"
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            placeholder="Cari nama balita atau orang tua..."
+            className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 bg-white text-sm focus:border-teal-600 focus:ring-2 focus:ring-teal-600/20 outline-hidden"
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setStatusFilter('all')}
+            className={`px-3 py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+              statusFilter === 'all'
+                ? 'bg-slate-900 text-white border-slate-900'
+                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            Semua ({children.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setStatusFilter('pending')}
+            className={`px-3 py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+              statusFilter === 'pending'
+                ? 'bg-amber-600 text-white border-amber-600'
+                : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+            }`}
+          >
+            Perlu Verifikasi ({pendingCount})
+          </button>
+          <button
+            type="button"
+            onClick={() => setStatusFilter('active')}
+            className={`px-3 py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+              statusFilter === 'active'
+                ? 'bg-teal-600 text-white border-teal-600'
+                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            Aktif ({activeCount})
+          </button>
+        </div>
       </div>
 
       {loading ? (
